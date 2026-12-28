@@ -11,6 +11,7 @@ import {
 import { Card } from "@/components/ui/card";
 import { Button, SelectField, TextField, ToggleField } from "../shared/Controls";
 import { dateLabel, money, today } from "../shared/format";
+import { nextPlanDate } from "../lib/nextPlanDate";
 import { EmptyState, ErrorMessage, PageHeading, Panel } from "../shared/Ui";
 import StatementImport from "../shared/StatementImport";
 
@@ -639,7 +640,8 @@ export default function ActivityPage({ token }: { token: string }) {
                           <small>
                             {["Weekly", "Fortnightly", "Monthly", "Annual"][item.frequency] ??
                               "Recurring"}{" "}
-                            · starts {dateLabel(item.startDate)}
+                            · next{" "}
+                            {dateLabel(nextPlanDate(item.startDate, item.frequency, today()))}
                           </small>
                         </div>
                         <strong className={item.isIncome ? "amount-positive" : ""}>
