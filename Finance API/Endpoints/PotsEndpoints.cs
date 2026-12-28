@@ -501,8 +501,10 @@ public static class PotsEndpoints
             .FirstOrDefaultAsync(item => item.Id == id && item.PotId == potId, cancellationToken);
         if (contribution is null) return Results.NotFound();
 
+        // A contribution keeps its source when that account has since been deleted, so it can still be edited.
+        var accounts = request.AccountId == contribution.AccountId ? db.Accounts.IgnoreQueryFilters() : db.Accounts;
         var sourceAccount = request.AccountId is Guid accountId
-            ? await db.Accounts.FirstOrDefaultAsync(
+            ? await accounts.FirstOrDefaultAsync(
                 item => item.Id == accountId && item.OwnerId == ownerId,
                 cancellationToken)
             : null;

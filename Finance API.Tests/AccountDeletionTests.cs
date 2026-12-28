@@ -247,4 +247,34 @@ public sealed class AccountDeletionTests : IAsyncLifetime
             .GetProperty("transfers").EnumerateArray()
             .Where(item => item.GetProperty("toAccountId").GetGuid() == account)
             .Sum(item => item.GetProperty("amount").GetDecimal());
+
+    [Fact]
+    public async Task Delete_LeavesItsContributionsToOtherPotsEditable()
+    {
+        var gone = await AccountAsync("Gone");
+        var keep = await AccountAsync("Keep");
+        var pot = await PotAsync(keep);
+        var contribution = await ContributeAsync(pot, gone, 60m);
+        await DeleteAsync(gone);
+
+        var response = await client.PutAsJsonAsync($"/api/pots/{pot}/contributions/{contribution}",
+            new { AccountId = gone, Amount = 70m, Date = Today });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_DatesAReturnNoEarlierThanItsDebit()
+    {
+        var gone = await AccountAsync("Gone");
+        var source = await AccountAsync("Source");
+        var pot = await PotAsync(gone);
+        var later = Today.AddDays(18);
+        await PostForIdAsync($"/api/pots/{pot}/contributions", new { AccountId = source, Amount = 200m, Date = later });
+
+        await DeleteAsync(gone);
+
+        var dates = await DbAsync(db => db.Balances.Where(b => b.AccountId == source).Select(b => b.Date).ToListAsync());
+        Assert.Equal(new[] { later, later }, dates);
+    }
 }

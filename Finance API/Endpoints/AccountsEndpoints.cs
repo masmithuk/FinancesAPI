@@ -168,13 +168,13 @@ public static class AccountsEndpoints
 
     public sealed record DeletionPreview(List<DeletionReturn> Returns);
 
-    private sealed record PotMoney(Guid AccountId, string AccountName, string PotName, decimal Amount);
+    private sealed record PotMoney(Guid AccountId, string AccountName, string PotName, decimal Amount, DateTime PaidOn);
 
     // Money another live account paid into a pot on this account, and that was taken off its balance.
     private static Task<List<PotMoney>> PotMoneyToReturnAsync(Guid id, FinanceDbContext db, CancellationToken cancellationToken) =>
         db.PotContributions
             .Where(item => item.Pot!.AccountId == id && item.AccountId != id && item.BalanceId != null && item.Account != null)
-            .Select(item => new PotMoney(item.Account!.Id, item.Account.Name, item.Pot!.Name, item.Amount))
+            .Select(item => new PotMoney(item.Account!.Id, item.Account.Name, item.Pot!.Name, item.Amount, item.Date))
             .ToListAsync(cancellationToken);
 
     private static async Task<IResult> PreviewDeletionAsync(Guid id, FinanceDbContext db, ClaimsPrincipal user, Finance_API.Services.IUserContextService userContext, CancellationToken cancellationToken)
@@ -208,7 +208,8 @@ public static class AccountsEndpoints
             db.Balances.Add(new Balance
             {
                 AccountId = money.AccountId,
-                Date = DateTime.UtcNow.Date,
+                // A contribution dated ahead has not left the account yet, so neither does its return.
+                Date = money.PaidOn > DateTime.UtcNow.Date ? money.PaidOn : DateTime.UtcNow.Date,
                 Amount = money.Amount,
                 Note = note.Length > MaxNoteLength ? note[..MaxNoteLength] : note
             });

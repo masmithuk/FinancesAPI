@@ -608,6 +608,11 @@ function PotCard({
                         value: account.id,
                         label: account.name,
                       })),
+                      // Keeps the choice visible when the money came from an account since deleted.
+                      ...(editingContribution.accountId &&
+                      !accounts.some((account) => account.id === editingContribution.accountId)
+                        ? [{ value: editingContribution.accountId, label: "Deleted account" }]
+                        : []),
                     ]}
                   />
                   <TextField
