@@ -3,7 +3,7 @@ import type { AccountRole } from "../api";
 export const ROLE_OPTIONS: Array<{ value: AccountRole; label: string }> = [
   { value: "everyday", label: "Everyday" },
   { value: "spending", label: "Spending: spare money is sent here each payday" },
-  { value: "savings", label: "Savings: never used for spending" },
+  { value: "savings", label: "Savings: only covers bills as a last resort" },
 ];
 
 /** The account list's one-line description of an account's role. */

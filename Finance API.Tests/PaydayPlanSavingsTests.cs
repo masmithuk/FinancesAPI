@@ -223,10 +223,10 @@ public sealed class PaydayPlanSavingsTests
     }
 
     [Fact]
-    public async Task Savings_Account_Never_Pays_For_Bills_In_The_Next_Pay_Period()
+    public async Task Savings_Cover_A_Bill_Shortfall_In_The_Next_Pay_Period()
     {
-        // A £2,000 car payment on top of the rent leaves Bills £1,300 short after the salary; savings
-        // hold £5,000 but are not for bills, so the gap is shown as still needed instead.
+        // A £2,000 car payment on top of the rent leaves Bills £1,300 short; the £1,000 salary goes first
+        // and savings cover the rest.
         var (factory, client, connection) = await StartAsync("savings-not-bills-user");
         await using var _ = connection;
         using var __ = factory;
@@ -242,15 +242,16 @@ public sealed class PaydayPlanSavingsTests
 
         var plan = await GetPlanAsync(client, "next");
 
-        Assert.DoesNotContain(Transfers(plan), transfer =>
-            transfer.GetProperty("fromAccountId").GetGuid() == seed.Ids["Savings"]);
-        Assert.Equal(1300m, AccountIn(plan, seed.BillsId).GetProperty("unfundedShortfall").GetDecimal());
+        Assert.Equal(1300m, Transfers(plan)
+            .Single(transfer => transfer.GetProperty("fromAccountId").GetGuid() == seed.Ids["Savings"])
+            .GetProperty("amount").GetDecimal());
+        Assert.Equal(0m, AccountIn(plan, seed.BillsId).GetProperty("unfundedShortfall").GetDecimal());
     }
 
     [Fact]
-    public async Task Savings_Account_Never_Pays_For_Bills_In_This_Pay_Period()
+    public async Task Savings_Cover_A_Bill_Shortfall_In_This_Pay_Period()
     {
-        // Before payday nothing but savings holds money; a £50 bill due tomorrow is left still needed.
+        // Before payday nothing but savings holds money, so it covers a £50 bill due tomorrow.
         var (factory, client, connection) = await StartAsync("savings-not-bills-now-user");
         await using var _ = connection;
         using var __ = factory;
@@ -266,9 +267,47 @@ public sealed class PaydayPlanSavingsTests
 
         var plan = await GetPlanAsync(client, "current");
 
-        Assert.DoesNotContain(Transfers(plan), transfer =>
-            transfer.GetProperty("fromAccountId").GetGuid() == seed.Ids["Savings"]);
-        Assert.Equal(50m, AccountIn(plan, seed.BillsId).GetProperty("unfundedShortfall").GetDecimal());
+        var transfer = Assert.Single(Transfers(plan));
+        Assert.Equal(seed.Ids["Savings"], transfer.GetProperty("fromAccountId").GetGuid());
+        Assert.Equal(50m, transfer.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Income_Still_Planned_This_Period_Is_Not_Lent_To_Other_Accounts()
+    {
+        // Child benefit planned for later has already landed in Main, on top of the car payment money.
+        // It stays there, and savings cover the Monzo shortfall instead.
+        var (factory, client, connection) = await StartAsync("early-income-user");
+        await using var _ = connection;
+        using var __ = factory;
+        var today = DateTime.UtcNow.Date;
+        var ids = new Dictionary<string, Guid>();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<FinanceDbContext>();
+            var owner = await db.Users.Where(user => user.UserName == "early-income-user").Select(user => user.Id).SingleAsync();
+            var main = AddAccount(db, owner, ids, "Main", AccountRoles.Everyday, balance: 559.99m);
+            var monzo = AddAccount(db, owner, ids, "Monzo", AccountRoles.Spending, balance: 659.15m);
+            AddAccount(db, owner, ids, "Savings", AccountRoles.Savings, balance: 1800m);
+            ScheduledItem Plan(Guid account, string name, decimal amount, int inDays, bool income) => new()
+            {
+                Name = name, AccountId = account, Amount = amount,
+                StartDate = today.AddDays(inDays), Frequency = 2, IsIncome = income
+            };
+            db.ScheduledItems.AddRange(
+                Plan(main, "Salary", 4000m, -10, true),
+                Plan(main, "Child benefit", 179.80m, 8, true),
+                Plan(main, "Car", 380.19m, 12, false),
+                Plan(monzo, "Shopping", 797.32m, 4, false));
+            await db.SaveChangesAsync();
+        }
+
+        var plan = await GetPlanAsync(client, "current");
+
+        var transfer = Assert.Single(Transfers(plan));
+        Assert.Equal(ids["Savings"], transfer.GetProperty("fromAccountId").GetGuid());
+        Assert.Equal(ids["Monzo"], transfer.GetProperty("toAccountId").GetGuid());
+        Assert.Equal(138.17m, transfer.GetProperty("amount").GetDecimal());
     }
 
     [Fact]

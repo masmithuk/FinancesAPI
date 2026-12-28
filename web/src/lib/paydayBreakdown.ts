@@ -27,7 +27,7 @@ export function transferDestination(transfer: PlannedTransfer): string {
 
 /**
  * In the next pay period, a nudge to choose a spending account when spare money would sit idle, or to
- * mark a savings account when none is, so savings aren't used for bills or swept to spending.
+ * mark a savings account when none is, so savings aren't used for bills first or swept to spending.
  */
 export function spareMoneyTip(
   mode: "current" | "upcoming",

@@ -34,7 +34,7 @@ public sealed class Account
     /// <summary>
     /// How the payday plan treats this account: "everyday" (default), "spending" (where spare money is
     /// sent once bills and savings are covered; at most one per user) or "savings" (never drained for
-    /// spending or used to pay bills).
+    /// spending; pays bills only when other accounts' spare money can't).
     /// </summary>
     [Required, MaxLength(20)]
     public string Role { get; set; } = AccountRoles.Everyday;

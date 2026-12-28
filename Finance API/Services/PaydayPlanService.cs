@@ -318,13 +318,25 @@ public sealed class PaydayPlanService(FinanceDbContext db) : IPaydayPlanService
                      .Where(account => transferNeeded[account.Id] > 0)
                      .OrderBy(account => account.Name))
         {
-            // Savings are never used for bills: what everyday money can't cover is left as still needed.
-            foreach (var source in accounts.Where(account =>
-                         account.Id != target.Id &&
-                         account.Role != AccountRoles.Savings &&
-                         availableSources[account.Id] > 0))
+            // Everyday money goes first; savings only cover what it can't.
+            foreach (var source in accounts
+                         .Where(account => account.Id != target.Id && availableSources[account.Id] > 0)
+                         .OrderBy(account => account.Role == AccountRoles.Savings))
             {
-                var amount = Math.Min(unfunded[target.Id], availableSources[source.Id]);
+                var lendable = availableSources[source.Id];
+                if (!isUpcoming && source.Role != AccountRoles.Savings)
+                {
+                    // Income planned between paydays (child benefit, say) may already have landed early. It
+                    // stays with its own account rather than paying another account's bills.
+                    lendable = Math.Min(lendable, Math.Max(0m, fundingBalanceByAccount[source.Id]
+                        - expensesDueByAccount[source.Id]
+                        - planEvents
+                            .Where(item => item.AccountId == source.Id && item.IsIncome && item.Date > payWindow.End)
+                            .Sum(item => item.Amount)
+                        - transfers.Where(transfer => transfer.FromAccountId == source.Id).Sum(transfer => transfer.Amount)));
+                }
+
+                var amount = Math.Min(unfunded[target.Id], lendable);
                 if (amount <= 0)
                 {
                     continue;
