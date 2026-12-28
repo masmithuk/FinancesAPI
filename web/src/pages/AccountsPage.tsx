@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Button, TextField } from "../shared/Controls";
 import { dateLabel, money, today } from "../shared/format";
 import { EmptyState, ErrorMessage, PageHeading, Panel } from "../shared/Ui";
+import { deleteAccountMessage } from "../lib/accountDeletion";
 import { roleLabel } from "../lib/accountRoles";
 import { PlanSettingsPanel } from "./PlanSettingsPanel";
 
@@ -25,6 +26,7 @@ export default function AccountsPage({ token }: { token: string }) {
   const [note, setNote] = useState("");
   const [bankAmount, setBankAmount] = useState("");
   const [savingBankBalance, setSavingBankBalance] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [editingBalance, setEditingBalance] = useState<BalanceEdit | null>(null);
   const [balanceHistoryError, setBalanceHistoryError] = useState("");
   const [error, setError] = useState("");
@@ -199,6 +201,22 @@ export default function AccountsPage({ token }: { token: string }) {
       setBalanceHistoryError(
         `Balance deleted, but the history could not be refreshed. ${balanceErrorMessage(reason, "load")}`,
       );
+    }
+  }
+
+  async function deleteAccount(account: Account) {
+    setError("");
+    setDeletingAccount(true);
+    try {
+      const { returns } = await api.deletionPreview(token, account.id);
+      if (!window.confirm(deleteAccountMessage(account.name, returns))) return;
+      await api.deleteAccount(token, account.id);
+      setEditingBalance(null);
+      await loadAccounts();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to delete the account.");
+    } finally {
+      setDeletingAccount(false);
     }
   }
 
@@ -475,6 +493,19 @@ export default function AccountsPage({ token }: { token: string }) {
                   </div>
                 </Panel>
               )}
+              <Panel
+                title="Delete account"
+                subtitle="Removes this account and everything linked to it from Northstar"
+              >
+                <Button
+                  variant="danger"
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => deleteAccount(currentAccount)}
+                >
+                  Delete account
+                </Button>
+              </Panel>
             </>
           ) : (
             <Card className="welcome-card">

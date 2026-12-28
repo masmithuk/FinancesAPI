@@ -326,6 +326,15 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ date, amount, note }),
     }),
+  deletionPreview: (token: string, accountId: string) =>
+    request<{ returns: Array<{ accountId: string; accountName: string; amount: number }> }>(
+      `/api/accounts/${accountId}/deletion-preview`,
+      token,
+    ),
+  deleteAccount: (token: string, accountId: string) =>
+    request<void>(`/api/accounts/${accountId}`, token, {
+      method: "DELETE",
+    }),
   deleteBalance: (token: string, accountId: string, balanceId: string) =>
     request<void>(`/api/accounts/${accountId}/balances/${balanceId}`, token, {
       method: "DELETE",
