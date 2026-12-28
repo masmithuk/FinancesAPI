@@ -26,6 +26,12 @@ public sealed class Account
     public DateTime? BalanceCheckedOn { get; set; }
 
     /// <summary>
+    /// When the user deleted this account, if they have. Deleted accounts and everything reached through
+    /// them are hidden from the app; the rows are kept.
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
+
+    /// <summary>
     /// How the payday plan treats this account: "everyday" (default), "spending" (where spare money is
     /// sent once bills and savings are covered; at most one per user) or "savings" (never drained for
     /// spending or used to pay bills).

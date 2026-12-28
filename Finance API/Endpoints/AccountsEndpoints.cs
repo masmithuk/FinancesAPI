@@ -36,6 +36,13 @@ public static class AccountsEndpoints
             .WithName("GetAccount")
             .WithTags("Accounts");
 
+        // Delete (hide) an account and everything belonging to it.
+        endpoints.MapDelete("/api/accounts/{id}", DeleteAccountAsync)
+            .RequireAuthorization()
+            .WithName("DeleteAccount")
+            .WithTags("Accounts")
+            .WithSummary("Delete an account, keeping its data hidden");
+
         // Add a dated balance to an account the caller owns.
         endpoints.MapPost("/api/accounts/{id}/balances", AddBalanceAsync)
             .RequireAuthorization()
@@ -148,6 +155,22 @@ public static class AccountsEndpoints
         account.SavePerPayday = role == AccountRoles.Savings && request.SavePerPayday > 0 ? request.SavePerPayday : null;
         await db.SaveChangesAsync();
         return Results.Ok(new AccountResponse(account.Id, account.Name, account.Role, account.SavePerPayday));
+    }
+
+    /// <summary>
+    /// Soft deletes an account the caller owns.
+    /// </summary>
+    private static async Task<IResult> DeleteAccountAsync(Guid id, FinanceDbContext db, ClaimsPrincipal user, Finance_API.Services.IUserContextService userContext, CancellationToken cancellationToken)
+    {
+        var ownerId = userContext.GetUserId(user);
+        if (string.IsNullOrEmpty(ownerId)) return Results.Unauthorized();
+        var account = await db.Accounts.FindAsync([id], cancellationToken);
+        if (account is null || account.OwnerId != ownerId) return Results.NotFound();
+
+        account.DeletedAt = DateTime.UtcNow;
+        account.Role = AccountRoles.Everyday;
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.NoContent();
     }
 
     private const string BankBalanceNote = "Bank balance update";

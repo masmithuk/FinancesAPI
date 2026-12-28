@@ -90,6 +90,9 @@ namespace Finance_API.Persistence.Migrations
                     b.Property<DateTime?>("BalanceCheckedOn")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("TEXT");

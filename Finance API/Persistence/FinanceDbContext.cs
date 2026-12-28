@@ -25,6 +25,10 @@ public sealed class FinanceDbContext(DbContextOptions<FinanceDbContext> options)
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        // Hides deleted accounts everywhere. Other rows are only reached through an account ownership
+        // check or a list of the user's account ids, so this hides them too.
+        builder.Entity<Account>().HasQueryFilter(a => a.DeletedAt == null);
+
         // Configure one-to-many relationships with explicit navigation properties
         builder.Entity<Account>()
             .HasMany(a => a.Balances)
