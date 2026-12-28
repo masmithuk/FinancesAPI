@@ -43,6 +43,12 @@ public static class AccountsEndpoints
             .WithTags("Accounts")
             .WithSummary("Delete an account, keeping its data hidden");
 
+        // What deleting an account would pay back to other accounts, for the confirmation.
+        endpoints.MapGet("/api/accounts/{id}/deletion-preview", PreviewDeletionAsync)
+            .RequireAuthorization()
+            .WithName("PreviewAccountDeletion")
+            .WithTags("Accounts");
+
         // Add a dated balance to an account the caller owns.
         endpoints.MapPost("/api/accounts/{id}/balances", AddBalanceAsync)
             .RequireAuthorization()
@@ -157,8 +163,37 @@ public static class AccountsEndpoints
         return Results.Ok(new AccountResponse(account.Id, account.Name, account.Role, account.SavePerPayday));
     }
 
+    /// <summary>Money that goes back to another account when an account is deleted.</summary>
+    public sealed record DeletionReturn(Guid AccountId, string AccountName, decimal Amount);
+
+    public sealed record DeletionPreview(List<DeletionReturn> Returns);
+
+    private sealed record PotMoney(Guid AccountId, string AccountName, string PotName, decimal Amount);
+
+    // Money another live account paid into a pot on this account, and that was taken off its balance.
+    private static Task<List<PotMoney>> PotMoneyToReturnAsync(Guid id, FinanceDbContext db, CancellationToken cancellationToken) =>
+        db.PotContributions
+            .Where(item => item.Pot!.AccountId == id && item.AccountId != id && item.BalanceId != null && item.Account != null)
+            .Select(item => new PotMoney(item.Account!.Id, item.Account.Name, item.Pot!.Name, item.Amount))
+            .ToListAsync(cancellationToken);
+
+    private static async Task<IResult> PreviewDeletionAsync(Guid id, FinanceDbContext db, ClaimsPrincipal user, Finance_API.Services.IUserContextService userContext, CancellationToken cancellationToken)
+    {
+        var ownerId = userContext.GetUserId(user);
+        if (string.IsNullOrEmpty(ownerId)) return Results.Unauthorized();
+        var account = await db.Accounts.FindAsync([id], cancellationToken);
+        if (account is null || account.OwnerId != ownerId) return Results.NotFound();
+
+        var returns = (await PotMoneyToReturnAsync(id, db, cancellationToken))
+            .GroupBy(item => (item.AccountId, item.AccountName))
+            .Select(group => new DeletionReturn(group.Key.AccountId, group.Key.AccountName, group.Sum(item => item.Amount)))
+            .OrderBy(item => item.AccountName)
+            .ToList();
+        return Results.Ok(new DeletionPreview(returns));
+    }
+
     /// <summary>
-    /// Soft deletes an account the caller owns.
+    /// Soft deletes an account the caller owns, returning other accounts' money held in its pots.
     /// </summary>
     private static async Task<IResult> DeleteAccountAsync(Guid id, FinanceDbContext db, ClaimsPrincipal user, Finance_API.Services.IUserContextService userContext, CancellationToken cancellationToken)
     {
@@ -166,6 +201,18 @@ public static class AccountsEndpoints
         if (string.IsNullOrEmpty(ownerId)) return Results.Unauthorized();
         var account = await db.Accounts.FindAsync([id], cancellationToken);
         if (account is null || account.OwnerId != ownerId) return Results.NotFound();
+
+        foreach (var money in await PotMoneyToReturnAsync(id, db, cancellationToken))
+        {
+            var note = $"Returned from pot {money.PotName} (account deleted)";
+            db.Balances.Add(new Balance
+            {
+                AccountId = money.AccountId,
+                Date = DateTime.UtcNow.Date,
+                Amount = money.Amount,
+                Note = note.Length > MaxNoteLength ? note[..MaxNoteLength] : note
+            });
+        }
 
         account.DeletedAt = DateTime.UtcNow;
         account.Role = AccountRoles.Everyday;

@@ -144,4 +144,107 @@ public sealed class AccountDeletionTests : IAsyncLifetime
         var stored = await DbAsync(db => db.Accounts.IgnoreQueryFilters().SingleAsync(a => a.Id == account));
         Assert.Equal("everyday", stored.Role);
     }
+
+    private async Task<decimal[]> PreviewAsync(Guid account) =>
+        (await client.GetFromJsonAsync<JsonElement>($"/api/accounts/{account}/deletion-preview"))
+            .GetProperty("returns").EnumerateArray().Select(item => item.GetProperty("amount").GetDecimal()).Order().ToArray();
+
+    [Fact]
+    public async Task Delete_ReturnsPotMoneyToSourceAccounts()
+    {
+        var gone = await AccountAsync("Gone");
+        var a = await AccountAsync("A");
+        var b = await AccountAsync("B");
+        var pot = await PotAsync(gone);
+        await ContributeAsync(pot, a, 100m);
+        await ContributeAsync(pot, a, 50m);
+        await ContributeAsync(pot, b, 25m);
+
+        Assert.Equal(new[] { 25m, 150m }, await PreviewAsync(gone));
+        await DeleteAsync(gone);
+
+        Assert.Equal(0m, await TotalAsync(a));
+        Assert.Equal(0m, await TotalAsync(b));
+        var entries = await client.GetStringAsync($"/api/accounts/{a}/balances");
+        Assert.Contains("Returned from pot Car (account deleted)", entries);
+    }
+
+    [Fact]
+    public async Task Delete_SkipsDeletedSourceAccount()
+    {
+        var gone = await AccountAsync("Gone");
+        var source = await AccountAsync("Source");
+        await ContributeAsync(await PotAsync(gone), source, 40m);
+        await DeleteAsync(source);
+
+        Assert.Empty(await PreviewAsync(gone));
+        await DeleteAsync(gone);
+
+        Assert.Equal(1, await DbAsync(db => db.Balances.IgnoreQueryFilters().CountAsync()));
+    }
+
+    [Fact]
+    public async Task Delete_Twice_ReturnsMoneyOnce()
+    {
+        var gone = await AccountAsync("Gone");
+        var source = await AccountAsync("Source");
+        await ContributeAsync(await PotAsync(gone), source, 40m);
+
+        await DeleteAsync(gone);
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteAsync(gone)).StatusCode);
+
+        Assert.Equal(2, await DbAsync(db => db.Balances.IgnoreQueryFilters().CountAsync()));
+        Assert.Equal(0m, await TotalAsync(source));
+    }
+
+    [Fact]
+    public async Task Delete_KeepsOriginalDebitLocked()
+    {
+        var gone = await AccountAsync("Gone");
+        var source = await AccountAsync("Source");
+        await ContributeAsync(await PotAsync(gone), source, 40m);
+        var debit = (await client.GetFromJsonAsync<JsonElement>($"/api/accounts/{source}/balances"))[0].GetProperty("id").GetGuid();
+
+        await DeleteAsync(gone);
+
+        var response = await client.DeleteAsync($"/api/accounts/{source}/balances/{debit}");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_KeepsMoneyPaidIntoOtherPots()
+    {
+        var gone = await AccountAsync("Gone");
+        var keep = await AccountAsync("Keep");
+        var pot = await PotAsync(keep);
+        await ContributeAsync(pot, gone, 60m);
+
+        await DeleteAsync(gone);
+
+        var contributions = await client.GetFromJsonAsync<JsonElement>($"/api/pots/{pot}/contributions");
+        Assert.Equal(60m, contributions.EnumerateArray().Sum(item => item.GetProperty("amount").GetDecimal()));
+    }
+
+    [Fact]
+    public async Task Delete_ReturnIsNotCountedAsSaving()
+    {
+        var gone = await AccountAsync("Gone");
+        var saver = await AccountAsync("Saver");
+        var everyday = await AccountAsync("Everyday");
+        await client.PutAsJsonAsync($"/api/accounts/{saver}/plan-settings", new { Role = "savings", SavePerPayday = 100m });
+        await PostForIdAsync($"/api/accounts/{everyday}/balances", new { Date = Today, Amount = 500m });
+        await ScheduleAsync(everyday, "Pay", 2000m, true);
+        await ContributeAsync(await PotAsync(gone), saver, 100m);
+        var before = await SavingsTransfersAsync(saver);
+
+        await DeleteAsync(gone);
+
+        Assert.Equal(before, await SavingsTransfersAsync(saver));
+    }
+
+    private async Task<decimal> SavingsTransfersAsync(Guid account) =>
+        (await client.GetFromJsonAsync<JsonElement>("/api/payday-plan?period=next"))
+            .GetProperty("transfers").EnumerateArray()
+            .Where(item => item.GetProperty("toAccountId").GetGuid() == account)
+            .Sum(item => item.GetProperty("amount").GetDecimal());
 }
